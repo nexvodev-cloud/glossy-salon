@@ -1,0 +1,35 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+
+    // Menu, offers and shop details: everyone can read, only admin can change.
+    match /services/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /offers/{id}   { allow read: if true; allow write: if isAdmin(); }
+    match /settings/{id} { allow read: if true; allow write: if isAdmin(); }
+    // Reviews: everyone can read approved reviews. A customer can write only their own
+    // review (document id = their user id) and it always starts as not approved.
+    match /reviews/{id} {
+      allow read: if resource == null || resource.data.approved == true || isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create, update: if isAdmin() || (signedIn() && id == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.approved == false
+        && request.resource.data.rating is int && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+        && request.resource.data.text is string && request.resource.data.text.size() <= 600
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60);
+      allow delete: if isAdmin() || (signedIn() && id == request.auth.uid);
+    }
+    match /gallery/{id}  { allow read: if true; allow write: if isAdmin(); }
+    match /beforeafter/{id} { allow read: if true; allow write: if isAdmin(); }
+
+    // Bookings: a customer sees and changes only their own; admin sees all.
+    match /bookings/{uid} {
+      allow read, write: if signedIn() && (request.auth.uid == uid || isAdmin());
+    }
+
+    // Admin list: a user can check only their own entry. Nobody can edit it from the website.
+    // Add admins by hand in the Firebase console (see README.md).
+    match /admins/{uid} { allow read: if signedIn() && request.auth.uid == uid; allow write: if false; }
+  }
+}
